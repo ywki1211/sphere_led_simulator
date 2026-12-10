@@ -1,0 +1,1779 @@
+<!DOCTYPE html>
+<html lang="ja" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sphere LED Display Simulator | 3D球体型LED投映シミュレーター</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & Noto Sans JP -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Three.js (r128) & OrbitControls & PostProcessing -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/CopyShader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'Noto Sans JP', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        panel: 'rgba(15, 20, 30, 0.78)',
+                        borderGlass: 'rgba(255, 255, 255, 0.12)',
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #05070a;
+            color: #f1f5f9;
+            user-select: none;
+        }
+
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+        }
+
+        /* カスタムスクロールバー */
+        ::-webkit-scrollbar {
+            width: 5px;
+            height: 5px;
+        }
+        ::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.4);
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(148, 163, 184, 0.35);
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(56, 189, 248, 0.6);
+        }
+
+        /* レンジスライダーのモダンカスタマイズ */
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            background: rgba(255, 255, 255, 0.14);
+            height: 5px;
+            border-radius: 999px;
+            outline: none;
+            cursor: pointer;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            background: #38bdf8;
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.7);
+            cursor: pointer;
+            transition: transform 0.15s ease, background-color 0.15s ease;
+        }
+        input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.2);
+            background: #7dd3fc;
+        }
+
+        /* ドラッグ＆ドロップオーバーレイ */
+        #drop-overlay {
+            transition: opacity 0.2s ease, visibility 0.2s ease;
+        }
+
+        /* ガラスモーフィズムパネル */
+        .glass-panel {
+            background: rgba(13, 18, 28, 0.78);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.11);
+            box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+        }
+    </style>
+</head>
+<body class="font-sans antialiased">
+
+    <!-- 3D ビューポート -->
+    <div id="canvas-container"></div>
+
+    <!-- 非表示の動画・プリセット用キャンバス要素 -->
+    <video id="video-source" crossorigin="anonymous" playsinline loop muted style="display: none;"></video>
+    <canvas id="preset-canvas" width="2048" height="1024" style="display: none;"></canvas>
+
+    <!-- ドラッグ＆ドロップ時のフルスクリーンハイライト -->
+    <div id="drop-overlay" class="fixed inset-0 z-50 pointer-events-none opacity-0 invisible bg-sky-950/75 backdrop-blur-md flex flex-col items-center justify-center border-4 border-dashed border-sky-400 m-4 rounded-3xl">
+        <div class="p-6 rounded-full bg-sky-500/20 text-sky-300 mb-4 animate-bounce">
+            <i data-lucide="upload-cloud" class="w-14 h-14"></i>
+        </div>
+        <h2 class="text-2xl font-bold text-white tracking-wide">動画ファイルをここにドロップ</h2>
+        <p class="text-sky-200/80 text-sm mt-2">MP4, WebM, MOV などの動画ファイルをスフィアLEDに即座に投映します</p>
+    </div>
+
+    <!-- 通知メッセージトースト (alert代替) -->
+    <div id="toast-container" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- トップヘッダー & ステータスバー -->
+    <header class="fixed top-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <!-- ブランド & タイトル -->
+        <div class="glass-panel rounded-2xl px-4 py-2.5 flex items-center gap-3 pointer-events-auto">
+            <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-400 to-indigo-600 flex items-center justify-center shadow-lg shadow-sky-500/30">
+                <i data-lucide="globe" class="w-5 h-5 text-white"></i>
+            </div>
+            <div>
+                <div class="flex items-center gap-2">
+                    <h1 class="text-sm sm:text-base font-bold tracking-tight text-white">SPHERE LED SIMULATOR</h1>
+                    <span class="hidden sm:inline-block text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/30">Exosphere Engine</span>
+                </div>
+                <p class="text-[11px] text-slate-400 hidden sm:block">3D球体型LEDディスプレイ リアルタイム投映シミュレーター</p>
+            </div>
+        </div>
+
+        <!-- リアルタイムスペックステータス -->
+        <div class="glass-panel rounded-2xl px-3.5 py-2 flex items-center gap-3 sm:gap-5 text-xs pointer-events-auto">
+            <div class="flex flex-col">
+                <span class="text-[10px] text-slate-400 uppercase tracking-wider">ソース解像度</span>
+                <span id="stat-resolution" class="font-mono font-semibold text-slate-100">2048 × 1024</span>
+            </div>
+            <div class="h-6 w-[1px] bg-white/10"></div>
+            <div class="flex flex-col">
+                <span class="text-[10px] text-slate-400 uppercase tracking-wider">投映モード</span>
+                <span id="stat-proj-mode" class="font-mono font-semibold text-sky-300">360° 全周球面</span>
+            </div>
+            <div class="h-6 w-[1px] bg-white/10 hidden md:block"></div>
+            <div class="hidden md:flex flex-col">
+                <span class="text-[10px] text-slate-400 uppercase tracking-wider">サーフェス表示</span>
+                <span class="font-mono font-semibold text-emerald-300">シームレス高精細</span>
+            </div>
+            <div class="h-6 w-[1px] bg-white/10"></div>
+            <!-- スクリーンショットボタン & パネル開閉ボタン -->
+            <div class="flex items-center gap-1.5">
+                <button id="btn-toggle-2d-preview" title="補正後の2:1展開動画をリアルタイム表示" class="p-2 rounded-xl bg-white/5 hover:bg-sky-500/20 text-slate-200 hover:text-sky-300 border border-white/10 transition flex items-center gap-1.5">
+                    <i data-lucide="picture-in-picture-2" class="w-4 h-4"></i>
+                    <span class="hidden md:inline text-xs font-medium">2D補正プレビュー</span>
+                </button>
+                <button id="btn-screenshot" title="現在のビューを画像保存" class="p-2 rounded-xl bg-white/5 hover:bg-sky-500/20 text-slate-200 hover:text-sky-300 border border-white/10 transition flex items-center gap-1.5">
+                    <i data-lucide="camera" class="w-4 h-4"></i>
+                    <span class="hidden lg:inline text-xs font-medium">撮影</span>
+                </button>
+                <button id="btn-reset-camera" title="カメラ視点をリセット" class="p-2 rounded-xl bg-white/5 hover:bg-white/15 text-slate-200 border border-white/10 transition">
+                    <i data-lucide="compass" class="w-4 h-4"></i>
+                </button>
+                <button id="btn-toggle-panel" title="コントロールパネルの表示/非表示" class="p-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-400/30 transition flex items-center gap-1.5">
+                    <i data-lucide="sliders-horizontal" class="w-4 h-4"></i>
+                    <span id="toggle-panel-text" class="text-xs font-medium hidden sm:inline">設定を隠す</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- リアルタイム2:1補正映像プレビューウィンドウ (PiP) -->
+    <div id="preview-2d-pip" class="fixed bottom-20 left-3 z-30 w-72 sm:w-80 md:w-96 glass-panel rounded-2xl overflow-hidden transition-all duration-300 hidden">
+        <div class="px-3 py-2 bg-slate-950/70 border-b border-white/10 flex items-center justify-between text-[11px]">
+            <div class="flex items-center gap-1.5 font-semibold text-sky-300">
+                <i data-lucide="scan" class="w-3.5 h-3.5"></i>
+                <span>補正後 2:1 正距円筒プレビュー</span>
+            </div>
+            <div class="flex items-center gap-1">
+                <button id="btn-expand-2d" title="拡大/縮小切替" class="p-1 rounded hover:bg-white/10 text-slate-300">
+                    <i data-lucide="maximize-2" class="w-3.5 h-3.5"></i>
+                </button>
+                <button id="btn-close-2d" title="閉じる" class="p-1 rounded hover:bg-white/10 text-slate-300">
+                    <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                </button>
+            </div>
+        </div>
+        <div class="relative bg-black aspect-[2/1] w-full flex items-center justify-center">
+            <canvas id="preview-2d-canvas" width="640" height="320" class="w-full h-full block"></canvas>
+            <div class="absolute bottom-1.5 right-2 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-mono text-slate-300 pointer-events-none">
+                出力イメージ (2:1)
+            </div>
+        </div>
+    </div>
+
+    <!-- 右側コントロールパネル（折りたたみ可能） -->
+    <aside id="control-panel" class="fixed top-20 right-3 bottom-24 z-20 w-[calc(100vw-1.5rem)] sm:w-80 md:w-[340px] glass-panel rounded-2xl flex flex-col overflow-hidden transition-all duration-300 ease-out">
+        <!-- タブナビゲーション -->
+        <div class="grid grid-cols-3 p-1.5 bg-slate-950/60 border-b border-white/10 text-xs font-medium shrink-0">
+            <button data-tab="source" class="tab-btn active py-2 px-2 rounded-xl bg-sky-500/20 text-sky-300 border border-sky-400/30 flex items-center justify-center gap-1.5 transition">
+                <i data-lucide="film" class="w-3.5 h-3.5"></i>
+                <span>映像ソース</span>
+            </button>
+            <button data-tab="display" class="tab-btn py-2 px-2 rounded-xl text-slate-400 hover:text-slate-200 flex items-center justify-center gap-1.5 transition">
+                <i data-lucide="sun" class="w-3.5 h-3.5"></i>
+                <span>発光・画質</span>
+            </button>
+            <button data-tab="mapping" class="tab-btn py-2 px-2 rounded-xl text-slate-400 hover:text-slate-200 flex items-center justify-center gap-1.5 transition">
+                <i data-lucide="orbit" class="w-3.5 h-3.5"></i>
+                <span>投影・環境</span>
+            </button>
+        </div>
+
+        <!-- タブコンテンツエリア -->
+        <div class="p-4 overflow-y-auto flex-1 space-y-5 text-xs">
+
+            <!-- ==================== タブ1: 映像ソース ==================== -->
+            <div id="tab-source" class="tab-content space-y-4">
+                <!-- 動画アップロードエリア -->
+                <div>
+                    <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">ローカル動画をアップロード</label>
+                    <label for="file-input" class="group flex flex-col items-center justify-center w-full p-4 rounded-xl border-2 border-dashed border-slate-600/80 hover:border-sky-400 bg-slate-900/40 hover:bg-sky-950/30 cursor-pointer transition">
+                        <div class="p-2.5 rounded-full bg-slate-800 group-hover:bg-sky-500/20 text-slate-300 group-hover:text-sky-300 mb-2 transition">
+                            <i data-lucide="upload" class="w-5 h-5"></i>
+                        </div>
+                        <span class="text-xs font-semibold text-slate-200 group-hover:text-white">クリックして動画を選択</span>
+                        <span class="text-[11px] text-slate-400 mt-0.5">または画面へドラッグ＆ドロップ (MP4 / WebM / MOV)</span>
+                        <input id="file-input" type="file" accept="video/*" class="hidden">
+                    </label>
+                    <div id="uploaded-file-info" class="hidden mt-2 p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between">
+                        <div class="flex items-center gap-2 truncate">
+                            <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+                            <span id="uploaded-filename" class="truncate text-emerald-200 font-medium">video.mp4</span>
+                        </div>
+                        <button id="btn-select-uploaded" class="text-[11px] px-2 py-1 rounded-lg bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30 shrink-0">再生中</button>
+                    </div>
+                </div>
+
+                <!-- 内蔵リアルタイムデモ映像プリセット -->
+                <div>
+                    <div class="flex items-center justify-between mb-2">
+                        <label class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">内蔵デモ映像 (リアルタイム生成)</label>
+                        <span class="text-[10px] text-sky-400">2:1 全周対応</span>
+                    </div>
+                    <div class="space-y-2">
+                        <button data-preset="cyber" class="preset-btn w-full p-3 rounded-xl bg-sky-500/15 border border-sky-400/50 text-left flex items-center gap-3 transition hover:bg-sky-500/25">
+                            <div class="w-10 h-10 rounded-lg bg-gradient-to-tr from-fuchsia-600 via-purple-600 to-cyan-400 flex items-center justify-center shrink-0 shadow">
+                                <i data-lucide="waves" class="w-5 h-5 text-white"></i>
+                            </div>
+                            <div class="flex-1 min-w-0">
+                                <div class="font-semibold text-white truncate">サイバーネオン・オーディオ波形</div>
+                                <div class="text-[11px] text-slate-400 truncate">ラスベガスSphere風の鮮烈なネオンパルス</div>
+                            </div>
+                        </button>
+
+                        <button data-preset="globe" class="preset-btn w-full p-3 rounded-xl bg-slate-900/50 border border-white/10 text-left flex items-center gap-3 transition hover:bg-slate-800/70">
+                            <div class="w-10 h-10 rounded-lg bg-gradient-to-tr from-blue-700 via-teal-500 to-emerald-300 flex items-center justify-center shrink-0 shadow">
+                                <i data-lucide="globe-2" class="w-5 h-5 text-white"></i>
+                            </div>
+                            <div class="flex-1 min-w-0">
+                                <div class="font-semibold text-slate-200 truncate">ホログラム地球儀・データネットワーク</div>
+                                <div class="text-[11px] text-slate-400 truncate">緯度経度グリッドと大陸・通信アーク</div>
+                            </div>
+                        </button>
+
+                        <button data-preset="plasma" class="preset-btn w-full p-3 rounded-xl bg-slate-900/50 border border-white/10 text-left flex items-center gap-3 transition hover:bg-slate-800/70">
+                            <div class="w-10 h-10 rounded-lg bg-gradient-to-tr from-amber-500 via-rose-600 to-indigo-700 flex items-center justify-center shrink-0 shadow">
+                                <i data-lucide="sparkles" class="w-5 h-5 text-white"></i>
+                            </div>
+                            <div class="flex-1 min-w-0">
+                                <div class="font-semibold text-slate-200 truncate">オーロラ・プラズマパーティクル</div>
+                                <div class="text-[11px] text-slate-400 truncate">有機的にうねる色彩と光の粒子</div>
+                            </div>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- ヒントボックス -->
+                <div class="p-3 rounded-xl bg-slate-900/60 border border-white/10 text-[11px] text-slate-300 leading-relaxed">
+                    <div class="flex items-center gap-1.5 font-semibold text-sky-300 mb-1">
+                        <i data-lucide="info" class="w-3.5 h-3.5"></i>
+                        <span>全周動画のベストプラクティス</span>
+                    </div>
+                    アスペクト比 <span class="font-mono text-white">2:1</span> のエクイレクタングラー（正距円筒図法）動画を使用すると、球体全体に継ぎ目なく美しくマッピングされます。通常の <span class="font-mono text-white">16:9</span> 動画も「投影・環境」タブで調整可能です。
+                </div>
+            </div>
+
+            <!-- ==================== タブ2: 発光・画質調整 ==================== -->
+            <div id="tab-display" class="tab-content hidden space-y-4">
+                <!-- 発光輝度 & ブルーム効果 -->
+                <div class="p-3 rounded-xl bg-slate-900/50 border border-white/10 space-y-3">
+                    <div>
+                        <div class="flex items-center justify-between mb-1.5">
+                            <span class="font-semibold text-slate-200">スクリーン発光輝度</span>
+                            <span id="val-brightness" class="font-mono text-sky-300 font-semibold">1.15x</span>
+                        </div>
+                        <input id="slider-brightness" type="range" min="0.4" max="2.5" step="0.05" value="1.15" class="w-full">
+                    </div>
+
+                    <div class="pt-2 border-t border-white/10">
+                        <div class="flex items-center justify-between mb-1.5">
+                            <span class="font-semibold text-slate-200">空間ブルーム (光漏れ・グロー)</span>
+                            <span id="val-bloom" class="font-mono text-sky-300 font-semibold">0.55</span>
+                        </div>
+                        <input id="slider-bloom" type="range" min="0.0" max="1.8" step="0.05" value="0.55" class="w-full">
+                    </div>
+                </div>
+
+                <!-- コントラスト & 彩度 -->
+                <div class="p-3 rounded-xl bg-slate-900/50 border border-white/10 space-y-3">
+                    <div>
+                        <div class="flex items-center justify-between mb-1.5">
+                            <span class="font-semibold text-slate-200">コントラスト強調</span>
+                            <span id="val-contrast" class="font-mono text-sky-300 font-semibold">1.05</span>
+                        </div>
+                        <input id="slider-contrast" type="range" min="0.7" max="1.6" step="0.05" value="1.05" class="w-full">
+                    </div>
+
+                    <div class="pt-2 border-t border-white/10">
+                        <div class="flex items-center justify-between mb-1.5">
+                            <span class="font-semibold text-slate-200">色彩の鮮やかさ (彩度)</span>
+                            <span id="val-saturation" class="font-mono text-sky-300 font-semibold">1.05</span>
+                        </div>
+                        <input id="slider-saturation" type="range" min="0.0" max="1.8" step="0.05" value="1.05" class="w-full">
+                    </div>
+                </div>
+
+                <!-- 再生スピード調整 -->
+                <div class="p-3 rounded-xl bg-slate-900/50 border border-white/10 space-y-2">
+                    <div class="flex items-center justify-between">
+                        <span class="font-semibold text-slate-200">映像再生スピード</span>
+                        <span id="val-playback-rate" class="font-mono text-sky-300 font-semibold">1.0x</span>
+                    </div>
+                    <input id="slider-playback-rate" type="range" min="0.25" max="2.0" step="0.25" value="1.0" class="w-full">
+                    <div class="flex justify-between text-[10px] text-slate-400">
+                        <span>0.25x (スロー)</span>
+                        <span>1.0x (標準)</span>
+                        <span>2.0x (倍速)</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ==================== タブ3: 投影・環境 ==================== -->
+            <div id="tab-mapping" class="tab-content hidden space-y-4">
+                <!-- 投影モード切替 -->
+                <div class="p-3 rounded-xl bg-slate-900/50 border border-white/10 space-y-2">
+                    <span class="block font-semibold text-slate-200">マッピング投影モード</span>
+                    <div class="space-y-1.5">
+                        <button data-proj="0" class="proj-btn active w-full py-2 px-3 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-400/40 text-left flex items-center justify-between transition">
+                            <div>
+                                <div class="font-semibold">全周球面 (360° Equirectangular)</div>
+                                <div class="text-[10px] opacity-80">映像全体を球体360度にストレッチ投影</div>
+                            </div>
+                            <i data-lucide="check" class="w-4 h-4 check-icon"></i>
+                        </button>
+                        <button data-proj="1" class="proj-btn w-full py-2 px-3 rounded-lg bg-slate-800/70 text-slate-300 border border-white/10 text-left flex items-center justify-between transition">
+                            <div>
+                                <div class="font-semibold">正面ラップ (アスペクト比維持・黒余白)</div>
+                                <div class="text-[10px] opacity-70">16:9等の動画を歪みなく正面に配置</div>
+                            </div>
+                            <i data-lucide="check" class="w-4 h-4 check-icon hidden"></i>
+                        </button>
+                        <button data-proj="2" class="proj-btn w-full py-2 px-3 rounded-lg bg-slate-800/70 text-slate-300 border border-white/10 text-left flex items-center justify-between transition">
+                            <div>
+                                <div class="font-semibold">水平リピート (2面シームレス)</div>
+                                <div class="text-[10px] opacity-70">横方向に2回繰り返して全周をカバー</div>
+                            </div>
+                            <i data-lucide="check" class="w-4 h-4 check-icon hidden"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 極歪み確認グリッドオーバーレイ -->
+                <div class="p-3 rounded-xl bg-slate-900/50 border border-white/10 flex items-center justify-between">
+                    <div>
+                        <div class="font-semibold text-slate-200">極・緯度経度キャリブレーション網</div>
+                        <div class="text-[10px] text-slate-400">天頂/天底の歪み・正面センターを確認</div>
+                    </div>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                        <input id="toggle-grid-overlay" type="checkbox" class="sr-only peer">
+                        <div class="w-10 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-sky-500"></div>
+                    </label>
+                </div>
+
+                <!-- UVオフセット & 球体自動回転 -->
+                <div class="p-3 rounded-xl bg-slate-900/50 border border-white/10 space-y-3">
+                    <div class="flex items-center justify-between">
+                        <span class="font-semibold text-slate-200">球体の自動回転</span>
+                        <label class="relative inline-flex items-center cursor-pointer">
+                            <input id="toggle-autorotate" type="checkbox" checked class="sr-only peer">
+                            <div class="w-10 h-5 bg-slate-700 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-sky-500"></div>
+                        </label>
+                    </div>
+                    <div>
+                        <div class="flex items-center justify-between mb-1">
+                            <span class="text-slate-300">回転スピード</span>
+                            <span id="val-rot-speed" class="font-mono text-sky-300">0.25</span>
+                        </div>
+                        <input id="slider-rot-speed" type="range" min="-1.5" max="1.5" step="0.05" value="0.25" class="w-full">
+                    </div>
+
+                    <div class="pt-2 border-t border-white/10 space-y-2">
+                        <div class="flex items-center justify-between">
+                            <span class="text-slate-300">水平オフセット (方位角調整)</span>
+                            <span id="val-uv-x" class="font-mono text-sky-300">0°</span>
+                        </div>
+                        <input id="slider-uv-x" type="range" min="-180" max="180" step="1" value="0" class="w-full">
+
+                        <div class="flex items-center justify-between">
+                            <span class="text-slate-300">垂直オフセット (仰角調整)</span>
+                            <span id="val-uv-y" class="font-mono text-sky-300">0%</span>
+                        </div>
+                        <input id="slider-uv-y" type="range" min="-50" max="50" step="1" value="0" class="w-full">
+                    </div>
+                </div>
+
+                <!-- 極歪み補正 & 補正済み動画エクスポート -->
+                <div class="p-3 rounded-xl bg-gradient-to-b from-sky-950/60 to-slate-900/70 border border-sky-400/30 space-y-3">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-1.5">
+                            <i data-lucide="wand-2" class="w-4 h-4 text-sky-400"></i>
+                            <span class="font-semibold text-white">頂点（極）歪み補正プリコンプ</span>
+                        </div>
+                        <span id="val-polar-fix" class="font-mono text-sky-300 font-semibold">85%</span>
+                    </div>
+                    <p class="text-[10px] text-slate-300 leading-relaxed">
+                        球体の天頂・天底に向かって横方向に潰れる（ピンチする）歪みを逆補正し、球面上で自然な比率になるよう変換します。
+                    </p>
+                    <input id="slider-polar-fix" type="range" min="0" max="100" step="5" value="85" class="w-full">
+
+                    <div class="grid grid-cols-2 gap-1.5 pt-1">
+                        <button data-polar-mode="cos" class="polar-mode-btn active py-1.5 px-2 rounded-lg bg-sky-500/25 text-sky-200 border border-sky-400/40 text-[11px] font-medium transition">
+                            球面逆補正 (cos補正)
+                        </button>
+                        <button data-polar-mode="zenith" class="polar-mode-btn py-1.5 px-2 rounded-lg bg-slate-800/70 text-slate-300 border border-white/10 text-[11px] font-medium transition">
+                            極ピンチ緩和ブレンド
+                        </button>
+                    </div>
+
+                    <button id="btn-panel-2d-preview" class="w-full py-2 px-3 rounded-xl bg-slate-800/90 hover:bg-sky-500/20 text-sky-300 border border-sky-400/30 text-xs font-medium flex items-center justify-center gap-1.5 transition">
+                        <i data-lucide="picture-in-picture-2" class="w-3.5 h-3.5"></i>
+                        <span id="text-panel-2d-preview">補正後の2D展開映像を表示する</span>
+                    </button>
+
+                    <div class="pt-2 border-t border-white/10 space-y-2">
+                        <div class="flex items-center justify-between text-[11px]">
+                            <span class="text-slate-300">出力解像度 (2:1 正距円筒)</span>
+                            <select id="select-export-res" class="bg-slate-900 border border-white/15 rounded-lg px-2 py-1 text-sky-300 font-mono text-[11px] outline-none">
+                                <option value="1280x640">1280 × 640 (軽量)</option>
+                                <option value="2048x1024" selected>2048 × 1024 (標準HD)</option>
+                                <option value="3840x1920">3840 × 1920 (4K)</option>
+                            </select>
+                        </div>
+
+                        <button id="btn-export-video" class="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-500 hover:from-sky-400 hover:to-indigo-400 text-white font-semibold shadow-lg shadow-sky-500/25 flex items-center justify-center gap-2 transition">
+                            <i id="icon-export-video" data-lucide="video" class="w-4 h-4"></i>
+                            <span id="text-export-video">補正済み動画を書き出し (WebM)</span>
+                        </button>
+
+                        <!-- 録画進行状況バー -->
+                        <div id="export-progress-box" class="hidden space-y-1.5 pt-1">
+                            <div class="flex items-center justify-between text-[10px]">
+                                <span class="text-rose-300 font-semibold flex items-center gap-1.5">
+                                    <span class="w-2 h-2 rounded-full bg-rose-500 animate-ping"></span>
+                                    <span id="export-status-text">補正映像をエンコード中...</span>
+                                </span>
+                                <span id="export-timer" class="font-mono text-slate-200">00:00</span>
+                            </div>
+                            <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                                <div id="export-progress-bar" class="h-full bg-gradient-to-r from-sky-400 to-rose-400 transition-all duration-150" style="width: 0%"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 背景環境プリセット -->
+                <div class="p-3 rounded-xl bg-slate-900/50 border border-white/10 space-y-2">
+                    <span class="block font-semibold text-slate-200">展示・周囲環境シーン</span>
+                    <div class="grid grid-cols-3 gap-1.5">
+                        <button data-env="studio" class="env-btn active py-2 px-2 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-400/40 font-medium text-center transition">漆黒スタジオ</button>
+                        <button data-env="plaza" class="env-btn py-2 px-2 rounded-lg bg-slate-800/70 text-slate-300 border border-white/10 font-medium text-center transition">屋外プラザ</button>
+                        <button data-env="grid" class="env-btn py-2 px-2 rounded-lg bg-slate-800/70 text-slate-300 border border-white/10 font-medium text-center transition">サイバー床</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- 下部メディアプレイヤーコントロールバー -->
+    <footer class="fixed bottom-3 left-3 right-3 z-30 flex justify-center pointer-events-none">
+        <div class="glass-panel rounded-2xl px-4 py-2.5 w-full max-w-3xl flex flex-col sm:flex-row items-center gap-3 pointer-events-auto">
+            <!-- 再生/一時停止 & ループ -->
+            <div class="flex items-center gap-2 shrink-0">
+                <button id="btn-play-pause" class="w-9 h-9 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 flex items-center justify-center shadow-lg shadow-sky-500/30 transition">
+                    <i id="icon-play-pause" data-lucide="pause" class="w-4 h-4 fill-current"></i>
+                </button>
+                <button id="btn-loop" title="ループ再生 ON/OFF" class="p-2 rounded-xl bg-sky-500/20 text-sky-300 border border-sky-400/30 transition">
+                    <i data-lucide="repeat" class="w-4 h-4"></i>
+                </button>
+            </div>
+
+            <!-- シークバー＆タイムコード -->
+            <div class="flex items-center gap-3 flex-1 w-full">
+                <span id="time-current" class="font-mono text-[11px] text-slate-300 w-10 text-right shrink-0">00:00</span>
+                <div class="relative flex-1 flex items-center">
+                    <input id="seek-bar" type="range" min="0" max="100" step="0.1" value="0" class="w-full">
+                </div>
+                <span id="time-duration" class="font-mono text-[11px] text-slate-400 w-10 shrink-0">LIVE</span>
+            </div>
+
+            <!-- 音量 & ミュート -->
+            <div class="flex items-center gap-2 shrink-0">
+                <button id="btn-mute" title="ミュート切替" class="p-2 rounded-xl bg-white/5 hover:bg-white/15 text-slate-300 transition">
+                    <i id="icon-volume" data-lucide="volume-x" class="w-4 h-4"></i>
+                </button>
+                <input id="slider-volume" type="range" min="0" max="1" step="0.05" value="0.7" class="w-20">
+            </div>
+        </div>
+    </footer>
+
+    <script>
+        // ============================================================================
+        // 1. アプリケーション状態管理
+        // ============================================================================
+        const state = {
+            sourceType: 'preset', // 'preset' | 'video'
+            presetName: 'cyber',  // 'cyber' | 'globe' | 'plasma'
+            isPlaying: true,
+            isLoop: true,
+            isMuted: true,
+            volume: 0.7,
+            playbackRate: 1.0,
+            videoAspect: 2.0,     // 2:1 default
+            // 発光・画質シェーダーパラメータ
+            brightness: 1.15,     // 発光強度
+            contrast: 1.05,       // コントラスト
+            saturation: 1.05,     // 彩度
+            bloomStrength: 0.55,  // ブルーム強度
+            // マッピング & 環境
+            projMode: 0,          // 0: 360全周, 1: 正面ラップ, 2: 水平2倍リピート
+            showGrid: false,      // 極歪みグリッド表示
+            autoRotate: true,     // 球体自動回転
+            rotSpeed: 0.25,       // 回転速度
+            uvOffsetX: 0.0,       // 水平オフセット (-0.5 ~ 0.5)
+            uvOffsetY: 0.0,       // 垂直オフセット (-0.5 ~ 0.5)
+            polarFix: 0.85,       // 極歪み補正強度 (0.0 ~ 1.0)
+            polarMode: 0,         // 0: cos逆補正, 1: 極ピンチ緩和ブレンド
+            show2DPreview: false, // 2:1補正後映像のリアルタイムPiP表示
+            envMode: 'studio'     // 'studio' | 'plaza' | 'grid'
+        };
+
+        // DOM要素の参照
+        const container = document.getElementById('canvas-container');
+        const videoEl = document.getElementById('video-source');
+        const presetCanvas = document.getElementById('preset-canvas');
+        const presetCtx = presetCanvas.getContext('2d');
+
+        // ============================================================================
+        // 2. Three.js シーン・レンダラー・ポストプロセス初期化
+        // ============================================================================
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x04060a);
+        scene.fog = new THREE.FogExp2(0x04060a, 0.022);
+
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 200);
+        camera.position.set(0, 1.5, 13.5);
+
+        const renderer = new THREE.WebGLRenderer({
+            antialias: true,
+            preserveDrawingBuffer: true, // スクリーンショット保存用に有効化
+            powerPreference: 'high-performance'
+        });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.05;
+        container.appendChild(renderer.domElement);
+
+        // カメラコントロール (OrbitControls)
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.06;
+        controls.minDistance = 5.4; // 球体半径5.0のすぐ近くまで寄ってLED素子を観察可能
+        controls.maxDistance = 35.0;
+        controls.maxPolarAngle = Math.PI * 0.88;
+
+        // UnrealBloomPass によるLED発光グレア表現
+        const renderScene = new THREE.RenderPass(scene, camera);
+        const bloomPass = new THREE.UnrealBloomPass(
+            new THREE.Vector2(window.innerWidth, window.innerHeight),
+            state.bloomStrength, // strength
+            0.55,                // radius
+            0.22                 // threshold
+        );
+        const composer = new THREE.EffectComposer(renderer);
+        composer.addPass(renderScene);
+        composer.addPass(bloomPass);
+
+        // ============================================================================
+        // 3. テクスチャ & カスタムLEDシェーダーマテリアル
+        // ============================================================================
+        const presetTexture = new THREE.CanvasTexture(presetCanvas);
+        presetTexture.minFilter = THREE.LinearFilter;
+        presetTexture.magFilter = THREE.LinearFilter;
+        presetTexture.wrapS = THREE.RepeatWrapping;
+        presetTexture.wrapT = THREE.ClampToEdgeWrapping;
+
+        const videoTexture = new THREE.VideoTexture(videoEl);
+        videoTexture.minFilter = THREE.LinearFilter;
+        videoTexture.magFilter = THREE.LinearFilter;
+        videoTexture.format = THREE.RGBFormat;
+        videoTexture.wrapS = THREE.RepeatWrapping;
+        videoTexture.wrapT = THREE.ClampToEdgeWrapping;
+
+        // シームレス球面投映を行うカスタムGLSLシェーダー
+        const ledVertexShader = `
+            varying vec2 vUv;
+            varying vec3 vNormal;
+            varying vec3 vViewPosition;
+
+            void main() {
+                vUv = uv;
+                vNormal = normalize(normalMatrix * normal);
+                vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+                vViewPosition = -mvPosition.xyz;
+                gl_Position = projectionMatrix * mvPosition;
+            }
+        `;
+
+        const ledFragmentShader = `
+            uniform sampler2D uTexture;
+            uniform float uBrightness;   // 発光輝度
+            uniform float uContrast;     // コントラスト
+            uniform float uSaturation;   // 彩度
+            uniform int uProjMode;       // 0: 360全周, 1: 正面ラップ, 2: 水平2倍リピート
+            uniform float uVideoAspect;  // 動画アスペクト比
+            uniform vec2 uUvOffset;      // UVオフセット
+            uniform float uPolarFix;     // 極歪み補正強度 (0.0 ~ 1.0)
+            uniform int uPolarMode;      // 0: cos逆補正, 1: 極ピンチ緩和ブレンド
+            uniform bool uShowGrid;      // 極・キャリブレーション網表示
+            uniform float uTime;
+
+            varying vec2 vUv;
+            varying vec3 vNormal;
+            varying vec3 vViewPosition;
+
+            // コントラスト・彩度調整関数
+            vec3 adjustColor(vec3 color, float contrast, float saturation) {
+                vec3 contrasted = clamp((color - 0.5) * contrast + 0.5, 0.0, 1.0);
+                float luma = dot(contrasted, vec3(0.2126, 0.7152, 0.0722));
+                return clamp(mix(vec3(luma), contrasted, saturation), 0.0, 1.0);
+            }
+
+            // 頂点（極）に向かうにつれて横方向に潰れる歪みを逆補正してサンプリングする関数
+            // 球面では緯度 lat において円周が cos(lat) 倍に縮むため、
+            // 入力映像側を 1 / cos(lat) 倍に水平拡大（または極付近の収束を緩和）して表示することで
+            // 球体表面でのアスペクト比と面積歪みを補正する。
+            vec2 applyPolarCompensation(vec2 uv, float strength, int mode) {
+                if (strength <= 0.001) return uv;
+
+                // 緯度 (-PI/2 ~ +PI/2)
+                float lat = (uv.y - 0.5) * 3.14159265;
+                float cosLat = max(cos(lat), 0.14); // ゼロ除算・極端な拡大を防ぐクランプ
+
+                // 水平方向を中央(0.5)基準で展開
+                float dx = uv.x - 0.5;
+
+                if (mode == 0) {
+                    // 【球面cos逆補正】緯度に応じて水平サンプリング幅をcosLat倍に狭める（=表示上は1/cosLat倍に広がる）
+                    float scaleX = mix(1.0, cosLat, strength);
+                    float compX = 0.5 + dx * scaleX;
+                    return vec2(compX, uv.y);
+                } else {
+                    // 【極ピンチ緩和ブレンド】高緯度帯で水平拡大しつつ、天頂・天底の収束点を滑らかに分散
+                    float poleFactor = pow(abs(uv.y - 0.5) * 2.0, 1.6);
+                    float scaleX = mix(1.0, cosLat, strength * 0.85);
+                    float compX = 0.5 + dx * scaleX;
+                    // 極付近の特異点収束を和らげる垂直リマップ
+                    float compY = mix(uv.y, 0.5 + sign(uv.y - 0.5) * pow(abs(uv.y - 0.5) * 2.0, 1.0 + 0.25 * strength * poleFactor) * 0.5, strength);
+                    return vec2(compX, compY);
+                }
+            }
+
+            vec3 sampleCorrectedSource(vec2 baseUv) {
+                // まずベースUV（オフセット適用前）に対して極歪み補正を計算
+                vec2 compUv = applyPolarCompensation(baseUv, uPolarFix, uPolarMode);
+                vec2 texUv = compUv + uUvOffset;
+                texUv.x = fract(texUv.x);
+
+                if (uProjMode == 0) {
+                    // 360°全周マッピング
+                    texUv.y = clamp(texUv.y, 0.001, 0.999);
+                    return texture2D(uTexture, texUv).rgb;
+                } else if (uProjMode == 1) {
+                    // 正面ラップ（アスペクト比維持・黒余白）
+                    float centeredX = fract(compUv.x + uUvOffset.x + 0.5) - 0.5;
+                    float centeredY = (compUv.y + uUvOffset.y) - 0.5;
+
+                    float spanX = 0.48; // 正面約170度分
+                    float spanY = spanX * (2.0 / max(uVideoAspect, 0.2));
+                    spanY = min(spanY, 0.85);
+
+                    vec2 mappedUv = vec2(centeredX / spanX + 0.5, centeredY / spanY + 0.5);
+                    if (mappedUv.x < 0.0 || mappedUv.x > 1.0 || mappedUv.y < 0.0 || mappedUv.y > 1.0) {
+                        return vec3(0.012, 0.015, 0.022);
+                    } else {
+                        return texture2D(uTexture, mappedUv).rgb;
+                    }
+                } else {
+                    // 水平2面リピート
+                    texUv.x = fract(texUv.x * 2.0);
+                    texUv.y = clamp(texUv.y, 0.001, 0.999);
+                    return texture2D(uTexture, texUv).rgb;
+                }
+            }
+
+            void main() {
+                vec3 rawColor = sampleCorrectedSource(vUv);
+
+                // キャリブレーション用緯度経度・極確認グリッドの重畳
+                if (uShowGrid) {
+                    vec2 g = abs(fract(vUv * vec2(24.0, 12.0) - 0.5) - 0.5);
+                    float line = min(g.x, g.y);
+                    if (line < 0.025) {
+                        rawColor = mix(rawColor, vec3(0.0, 0.95, 1.0), 0.75);
+                    }
+                    // 赤道ライン強調
+                    if (abs(vUv.y - 0.5) < 0.003) {
+                        rawColor = vec3(1.0, 0.25, 0.4);
+                    }
+                    // 天頂・天底の極マーカー
+                    if (vUv.y > 0.94 || vUv.y < 0.06) {
+                        rawColor = mix(rawColor, vec3(1.0, 0.85, 0.1), 0.65);
+                    }
+                }
+
+                rawColor = adjustColor(rawColor, uContrast, uSaturation);
+
+                // 球体エッジの自然な立体感・ガラスコート反射の演出
+                vec3 viewDir = normalize(vViewPosition);
+                float fresnel = pow(1.0 - max(dot(normalize(vNormal), viewDir), 0.0), 3.2);
+                vec3 rimGlow = vec3(0.05, 0.09, 0.16) * fresnel;
+
+                // シームレスな自己発光合成
+                vec3 finalColor = rawColor * uBrightness + rimGlow;
+
+                gl_FragColor = vec4(finalColor, 1.0);
+            }
+        `;
+
+        const sphereUniforms = {
+            uTexture: { value: presetTexture },
+            uBrightness: { value: state.brightness },
+            uContrast: { value: state.contrast },
+            uSaturation: { value: state.saturation },
+            uProjMode: { value: state.projMode },
+            uVideoAspect: { value: state.videoAspect },
+            uUvOffset: { value: new THREE.Vector2(0, 0) },
+            uPolarFix: { value: state.polarFix },
+            uPolarMode: { value: state.polarMode },
+            uShowGrid: { value: state.showGrid },
+            uTime: { value: 0 }
+        };
+
+        const ledMaterial = new THREE.ShaderMaterial({
+            uniforms: sphereUniforms,
+            vertexShader: ledVertexShader,
+            fragmentShader: ledFragmentShader
+        });
+
+        // 球体LEDメッシュの作成 (高分割数で真球度を確保)
+        const sphereRadius = 5.0;
+        const sphereGeometry = new THREE.SphereGeometry(sphereRadius, 128, 96);
+        // UVの向きを正面から見やすいように調整
+        const sphereMesh = new THREE.Mesh(sphereGeometry, ledMaterial);
+        sphereMesh.rotation.y = -Math.PI / 2;
+        scene.add(sphereMesh);
+
+        // ============================================================================
+        // 4. 台座・環境シーン構築
+        // ============================================================================
+        const envGroup = new THREE.Group();
+        scene.add(envGroup);
+
+        // 下部台座リング（ラスベガスSphereの基部構造風）
+        const baseRingGeo = new THREE.CylinderGeometry(3.4, 4.1, 0.45, 64);
+        const baseRingMat = new THREE.MeshStandardMaterial({
+            color: 0x0f172a,
+            metalness: 0.85,
+            roughness: 0.25
+        });
+        const baseRing = new THREE.Mesh(baseRingGeo, baseRingMat);
+        baseRing.position.y = -5.05;
+        envGroup.add(baseRing);
+
+        // ネオンアクセントリング
+        const neonRingGeo = new THREE.TorusGeometry(3.55, 0.03, 16, 100);
+        const neonRingMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+        const neonRing = new THREE.Mesh(neonRingGeo, neonRingMat);
+        neonRing.rotation.x = Math.PI / 2;
+        neonRing.position.y = -4.82;
+        envGroup.add(neonRing);
+
+        // 反射床面
+        const floorGeo = new THREE.CircleGeometry(45, 64);
+        const floorMat = new THREE.MeshStandardMaterial({
+            color: 0x060911,
+            metalness: 0.6,
+            roughness: 0.35
+        });
+        const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+        floorMesh.rotation.x = -Math.PI / 2;
+        floorMesh.position.y = -5.28;
+        envGroup.add(floorMesh);
+
+        // サイバーグリッドヘルパー
+        const gridHelper = new THREE.GridHelper(60, 60, 0x0284c7, 0x0f172a);
+        gridHelper.position.y = -5.27;
+        gridHelper.visible = false;
+        envGroup.add(gridHelper);
+
+        // 屋外プラザ風シルエット建物群
+        const skylineGroup = new THREE.Group();
+        const buildingMat = new THREE.MeshStandardMaterial({
+            color: 0x0b1120,
+            roughness: 0.7,
+            metalness: 0.3
+        });
+        for (let i = 0; i < 28; i++) {
+            const angle = (i / 28) * Math.PI * 2;
+            const dist = 24 + (i % 4) * 3.5;
+            const w = 2.2 + (i % 3) * 1.1;
+            const h = 4.0 + ((i * 7) % 11);
+            const bGeo = new THREE.BoxGeometry(w, h, w);
+            const bMesh = new THREE.Mesh(bGeo, buildingMat);
+            bMesh.position.set(Math.cos(angle) * dist, -5.28 + h / 2, Math.sin(angle) * dist);
+            bMesh.rotation.y = -angle;
+            skylineGroup.add(bMesh);
+        }
+        skylineGroup.visible = false;
+        envGroup.add(skylineGroup);
+
+        // ライティング
+        const ambientLight = new THREE.AmbientLight(0x334155, 0.8);
+        scene.add(ambientLight);
+
+        const sphereGlowLight = new THREE.PointLight(0x38bdf8, 2.2, 30);
+        sphereGlowLight.position.set(0, -2.5, 0);
+        scene.add(sphereGlowLight);
+
+        // ============================================================================
+        // 5. リアルタイム生成デモ映像エンジン (2048x1024)
+        // ============================================================================
+        function renderPresetAnimation(timeSec) {
+            const w = presetCanvas.width;
+            const h = presetCanvas.height;
+
+            if (state.presetName === 'cyber') {
+                // --- プリセット1: サイバーネオン・オーディオ波形 ---
+                presetCtx.fillStyle = '#04020d';
+                presetCtx.fillRect(0, 0, w, h);
+
+                // 背景のグラデーションオーラ
+                const grad = presetCtx.createLinearGradient(0, 0, w, h);
+                grad.addColorStop(0, 'rgba(56, 189, 248, 0.16)');
+                grad.addColorStop(0.5, 'rgba(217, 70, 239, 0.22)');
+                grad.addColorStop(1, 'rgba(56, 189, 248, 0.16)');
+                presetCtx.fillStyle = grad;
+                presetCtx.fillRect(0, 0, w, h);
+
+                // パルスする幾何学リング＆波形 (シームレスになるよう 2*PI 周期で描画)
+                const lines = 14;
+                for (let l = 0; l < lines; l++) {
+                    presetCtx.beginPath();
+                    const hue = (timeSec * 45 + l * 22) % 360;
+                    presetCtx.strokeStyle = `hsla(${hue}, 95%, 62%, 0.85)`;
+                    presetCtx.lineWidth = 5;
+
+                    for (let x = 0; x <= w; x += 16) {
+                        const nx = (x / w) * Math.PI * 2; // 0 ~ 2PI (両端が完全に一致)
+                        const wave1 = Math.sin(nx * 4 + timeSec * 3.0 + l * 0.4) * 110;
+                        const wave2 = Math.cos(nx * 8 - timeSec * 2.2) * 55;
+                        const y = h * 0.5 + wave1 + wave2 + (l - lines / 2) * 24;
+                        if (x === 0) presetCtx.moveTo(x, y);
+                        else presetCtx.lineTo(x, y);
+                    }
+                    presetCtx.stroke();
+                }
+
+                // 輝くエネルギーオーブ（全周周回）
+                for (let i = 0; i < 18; i++) {
+                    const orbX = ((i / 18) * w + timeSec * 180) % w;
+                    const orbY = h * 0.5 + Math.sin(timeSec * 2.5 + i) * (h * 0.28);
+                    const r = 18 + Math.sin(timeSec * 4 + i * 2) * 8;
+                    const orbGrad = presetCtx.createRadialGradient(orbX, orbY, 2, orbX, orbY, r * 2.5);
+                    orbGrad.addColorStop(0, '#ffffff');
+                    orbGrad.addColorStop(0.3, '#38bdf8');
+                    orbGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+                    presetCtx.fillStyle = orbGrad;
+                    presetCtx.beginPath();
+                    presetCtx.arc(orbX, orbY, r * 2.5, 0, Math.PI * 2);
+                    presetCtx.fill();
+                }
+
+            } else if (state.presetName === 'globe') {
+                // --- プリセット2: ホログラム地球儀・データネットワーク ---
+                presetCtx.fillStyle = '#020b18';
+                presetCtx.fillRect(0, 0, w, h);
+
+                // 緯度・経度グリッド
+                presetCtx.strokeStyle = 'rgba(14, 165, 233, 0.28)';
+                presetCtx.lineWidth = 2;
+                for (let gx = 0; gx <= w; gx += w / 24) {
+                    presetCtx.beginPath();
+                    presetCtx.moveTo(gx, 0);
+                    presetCtx.lineTo(gx, h);
+                    presetCtx.stroke();
+                }
+                for (let gy = 0; gy <= h; gy += h / 12) {
+                    presetCtx.beginPath();
+                    presetCtx.moveTo(0, gy);
+                    presetCtx.lineTo(w, gy);
+                    presetCtx.stroke();
+                }
+
+                // 擬似大陸シルエット（プロシージャルブロブ）
+                const continents = [
+                    { cx: 0.25, cy: 0.38, rx: 190, ry: 130 },
+                    { cx: 0.32, cy: 0.68, rx: 110, ry: 150 },
+                    { cx: 0.55, cy: 0.35, rx: 240, ry: 120 },
+                    { cx: 0.54, cy: 0.62, rx: 130, ry: 140 },
+                    { cx: 0.78, cy: 0.42, rx: 210, ry: 135 },
+                    { cx: 0.83, cy: 0.72, rx: 100, ry: 75 }
+                ];
+                continents.forEach((c, idx) => {
+                    const x = c.cx * w;
+                    const y = c.cy * h;
+                    const g = presetCtx.createRadialGradient(x, y, 10, x, y, c.rx);
+                    g.addColorStop(0, 'rgba(16, 185, 129, 0.75)');
+                    g.addColorStop(0.7, 'rgba(6, 182, 212, 0.45)');
+                    g.addColorStop(1, 'rgba(6, 182, 212, 0)');
+                    presetCtx.fillStyle = g;
+                    presetCtx.beginPath();
+                    presetCtx.ellipse(x, y, c.rx, c.ry, 0.2, 0, Math.PI * 2);
+                    presetCtx.fill();
+
+                    // 都市ノードの明滅
+                    const pulse = (Math.sin(timeSec * 4 + idx) + 1) * 0.5;
+                    presetCtx.fillStyle = '#fef08a';
+                    presetCtx.beginPath();
+                    presetCtx.arc(x, y, 8 + pulse * 8, 0, Math.PI * 2);
+                    presetCtx.fill();
+                });
+
+                // 都市間を結ぶデータアーク光線
+                for (let i = 0; i < continents.length; i++) {
+                    const c1 = continents[i];
+                    const c2 = continents[(i + 1) % continents.length];
+                    const x1 = c1.cx * w, y1 = c1.cy * h;
+                    const x2 = c2.cx * w, y2 = c2.cy * h;
+                    const mx = (x1 + x2) * 0.5;
+                    const my = Math.min(y1, y2) - 120;
+
+                    presetCtx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
+                    presetCtx.lineWidth = 3;
+                    presetCtx.beginPath();
+                    presetCtx.moveTo(x1, y1);
+                    presetCtx.quadraticCurveTo(mx, my, x2, y2);
+                    presetCtx.stroke();
+
+                    // パケット移動点
+                    const t = (timeSec * 0.6 + i * 0.2) % 1;
+                    const px = (1 - t) * (1 - t) * x1 + 2 * (1 - t) * t * mx + t * t * x2;
+                    const py = (1 - t) * (1 - t) * y1 + 2 * (1 - t) * t * my + t * t * y2;
+                    presetCtx.fillStyle = '#ffffff';
+                    presetCtx.beginPath();
+                    presetCtx.arc(px, py, 7, 0, Math.PI * 2);
+                    presetCtx.fill();
+                }
+
+            } else {
+                // --- プリセット3: オーロラ・プラズマパーティクル ---
+                presetCtx.fillStyle = '#070312';
+                presetCtx.fillRect(0, 0, w, h);
+
+                const blobs = 10;
+                for (let i = 0; i < blobs; i++) {
+                    const angle = (i / blobs) * Math.PI * 2;
+                    const bx = ((Math.sin(timeSec * 0.7 + angle) * 0.35 + 0.5 + i / blobs) % 1) * w;
+                    const by = (Math.cos(timeSec * 0.9 + i * 1.3) * 0.32 + 0.5) * h;
+                    const radius = 260 + Math.sin(timeSec * 1.5 + i) * 70;
+                    const hue = (timeSec * 35 + i * 36) % 360;
+
+                    const radGrad = presetCtx.createRadialGradient(bx, by, 10, bx, by, radius);
+                    radGrad.addColorStop(0, `hsla(${hue}, 95%, 60%, 0.75)`);
+                    radGrad.addColorStop(0.5, `hsla(${(hue + 50) % 360}, 90%, 45%, 0.3)`);
+                    radGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+
+                    presetCtx.globalCompositeOperation = 'lighter';
+                    presetCtx.fillStyle = radGrad;
+                    presetCtx.beginPath();
+                    presetCtx.arc(bx, by, radius, 0, Math.PI * 2);
+                    presetCtx.fill();
+                }
+                presetCtx.globalCompositeOperation = 'source-over';
+            }
+
+            presetTexture.needsUpdate = true;
+        }
+
+        // ============================================================================
+        // 6. 動画ファイルアップロード & 再生コントロール処理
+        // ============================================================================
+        let currentObjectUrl = null;
+
+        function showToast(message, type = 'info') {
+            const toastContainer = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const colors = type === 'error'
+                ? 'bg-rose-950/90 border-rose-500/50 text-rose-200'
+                : 'bg-slate-900/90 border-sky-400/50 text-sky-100';
+            toast.className = `px-4 py-2.5 rounded-xl border backdrop-blur-md shadow-xl text-xs font-medium flex items-center gap-2 transition-all duration-300 ${colors}`;
+            toast.innerHTML = `<i data-lucide="${type === 'error' ? 'alert-circle' : 'sparkles'}" class="w-4 h-4 shrink-0"></i><span>${message}</span>`;
+            toastContainer.appendChild(toast);
+            lucide.createIcons();
+
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateY(-8px)';
+                setTimeout(() => toast.remove(), 300);
+            }, 3200);
+        }
+
+        function handleVideoUpload(file) {
+            if (!file) return;
+            if (!file.type.startsWith('video/')) {
+                showToast('動画ファイル（MP4, WebM, MOVなど）を選択してください。', 'error');
+                return;
+            }
+
+            if (currentObjectUrl) {
+                URL.revokeObjectURL(currentObjectUrl);
+            }
+            currentObjectUrl = URL.createObjectURL(file);
+
+            videoEl.src = currentObjectUrl;
+            videoEl.loop = state.isLoop;
+            videoEl.muted = state.isMuted;
+            videoEl.volume = state.volume;
+            videoEl.playbackRate = state.playbackRate;
+
+            videoEl.onloadedmetadata = () => {
+                const vw = videoEl.videoWidth || 1920;
+                const vh = videoEl.videoHeight || 1080;
+                state.videoAspect = vw / vh;
+                sphereUniforms.uVideoAspect.value = state.videoAspect;
+
+                document.getElementById('stat-resolution').textContent = `${vw} × ${vh}`;
+                document.getElementById('uploaded-file-info').classList.remove('hidden');
+                document.getElementById('uploaded-filename').textContent = file.name;
+
+                // 16:9などの通常動画の場合、自動で正面ラップ投影に切り替えると見やすいため提案表示
+                if (Math.abs(state.videoAspect - 2.0) > 0.35 && state.projMode === 0) {
+                    showToast(`動画を読み込みました (${vw}×${vh})。「投影・環境」タブで投影モードを変更できます。`);
+                } else {
+                    showToast(`スフィアLEDに「${file.name}」を投映しました！`);
+                }
+
+                switchToVideoSource();
+            };
+
+            videoEl.onerror = () => {
+                showToast('動画の読み込みに失敗しました。別のフォーマットをお試しください。', 'error');
+            };
+        }
+
+        function switchToVideoSource() {
+            if (!videoEl.src) return;
+            state.sourceType = 'video';
+            sphereUniforms.uTexture.value = videoTexture;
+
+            // プリセットボタンのアクティブ解除
+            document.querySelectorAll('.preset-btn').forEach(btn => {
+                btn.classList.remove('bg-sky-500/15', 'border-sky-400/50');
+                btn.classList.add('bg-slate-900/50', 'border-white/10');
+            });
+
+            videoEl.play().then(() => {
+                state.isPlaying = true;
+                updatePlayPauseUI();
+            }).catch(() => {
+                state.isPlaying = false;
+                updatePlayPauseUI();
+            });
+        }
+
+        function switchToPresetSource(presetKey) {
+            state.sourceType = 'preset';
+            state.presetName = presetKey;
+            sphereUniforms.uTexture.value = presetTexture;
+            state.videoAspect = 2.0;
+            sphereUniforms.uVideoAspect.value = 2.0;
+            document.getElementById('stat-resolution').textContent = '2048 × 1024';
+            document.getElementById('time-duration').textContent = 'LIVE';
+            document.getElementById('seek-bar').value = 0;
+
+            if (!videoEl.paused) {
+                videoEl.pause();
+            }
+            state.isPlaying = true;
+            updatePlayPauseUI();
+
+            // ボタンハイライト更新
+            document.querySelectorAll('.preset-btn').forEach(btn => {
+                const isMatch = btn.dataset.preset === presetKey;
+                btn.classList.toggle('bg-sky-500/15', isMatch);
+                btn.classList.toggle('border-sky-400/50', isMatch);
+                btn.classList.toggle('bg-slate-900/50', !isMatch);
+                btn.classList.toggle('border-white/10', !isMatch);
+            });
+        }
+
+        // ============================================================================
+        // 7. UIイベントバインディング
+        // ============================================================================
+        // ファイル入力 & ドラッグ＆ドロップ
+        const fileInput = document.getElementById('file-input');
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files && e.target.files[0]) {
+                handleVideoUpload(e.target.files[0]);
+            }
+        });
+
+        document.getElementById('btn-select-uploaded').addEventListener('click', switchToVideoSource);
+
+        const dropOverlay = document.getElementById('drop-overlay');
+        let dragCounter = 0;
+
+        window.addEventListener('dragenter', (e) => {
+            e.preventDefault();
+            dragCounter++;
+            dropOverlay.classList.remove('opacity-0', 'invisible');
+        });
+        window.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            dragCounter--;
+            if (dragCounter <= 0) {
+                dragCounter = 0;
+                dropOverlay.classList.add('opacity-0', 'invisible');
+            }
+        });
+        window.addEventListener('dragover', (e) => e.preventDefault());
+        window.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dragCounter = 0;
+            dropOverlay.classList.add('opacity-0', 'invisible');
+            if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+                handleVideoUpload(e.dataTransfer.files[0]);
+            }
+        });
+
+        // プリセット選択ボタン
+        document.querySelectorAll('.preset-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                switchToPresetSource(btn.dataset.preset);
+            });
+        });
+
+        // タブ切替
+        document.querySelectorAll('.tab-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const target = btn.dataset.tab;
+                document.querySelectorAll('.tab-btn').forEach(b => {
+                    b.classList.remove('active', 'bg-sky-500/20', 'text-sky-300', 'border', 'border-sky-400/30');
+                    b.classList.add('text-slate-400');
+                });
+                btn.classList.add('active', 'bg-sky-500/20', 'text-sky-300', 'border', 'border-sky-400/30');
+                btn.classList.remove('text-slate-400');
+
+                document.querySelectorAll('.tab-content').forEach(tc => tc.classList.add('hidden'));
+                document.getElementById(`tab-${target}`).classList.remove('hidden');
+            });
+        });
+
+        // パネル折りたたみ
+        const controlPanel = document.getElementById('control-panel');
+        let panelVisible = true;
+        document.getElementById('btn-toggle-panel').addEventListener('click', () => {
+            panelVisible = !panelVisible;
+            if (panelVisible) {
+                controlPanel.classList.remove('translate-x-[120%]', 'opacity-0', 'pointer-events-none');
+                document.getElementById('toggle-panel-text').textContent = '設定を隠す';
+            } else {
+                controlPanel.classList.add('translate-x-[120%]', 'opacity-0', 'pointer-events-none');
+                document.getElementById('toggle-panel-text').textContent = '設定を表示';
+            }
+        });
+
+        // 発光・画質パラメータスライダー
+        document.getElementById('slider-brightness').addEventListener('input', (e) => {
+            state.brightness = parseFloat(e.target.value);
+            sphereUniforms.uBrightness.value = state.brightness;
+            document.getElementById('val-brightness').textContent = `${state.brightness.toFixed(2)}x`;
+        });
+
+        document.getElementById('slider-bloom').addEventListener('input', (e) => {
+            state.bloomStrength = parseFloat(e.target.value);
+            bloomPass.strength = state.bloomStrength;
+            document.getElementById('val-bloom').textContent = state.bloomStrength.toFixed(2);
+        });
+
+        document.getElementById('slider-contrast').addEventListener('input', (e) => {
+            state.contrast = parseFloat(e.target.value);
+            sphereUniforms.uContrast.value = state.contrast;
+            document.getElementById('val-contrast').textContent = state.contrast.toFixed(2);
+        });
+
+        document.getElementById('slider-saturation').addEventListener('input', (e) => {
+            state.saturation = parseFloat(e.target.value);
+            sphereUniforms.uSaturation.value = state.saturation;
+            document.getElementById('val-saturation').textContent = state.saturation.toFixed(2);
+        });
+
+        document.getElementById('slider-playback-rate').addEventListener('input', (e) => {
+            state.playbackRate = parseFloat(e.target.value);
+            videoEl.playbackRate = state.playbackRate;
+            document.getElementById('val-playback-rate').textContent = `${state.playbackRate.toFixed(2)}x`;
+        });
+
+        // 投影・環境コントロール
+        const projModeLabels = ['360° 全周球面', '正面ラップ (黒余白)', '水平2面リピート'];
+        document.querySelectorAll('.proj-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.projMode = parseInt(btn.dataset.proj, 10);
+                sphereUniforms.uProjMode.value = state.projMode;
+                document.getElementById('stat-proj-mode').textContent = projModeLabels[state.projMode] || '360° 全周球面';
+                document.querySelectorAll('.proj-btn').forEach(b => {
+                    const active = b === btn;
+                    b.classList.toggle('bg-sky-500/20', active);
+                    b.classList.toggle('text-sky-300', active);
+                    b.classList.toggle('border-sky-400/40', active);
+                    b.classList.toggle('bg-slate-800/70', !active);
+                    b.classList.toggle('text-slate-300', !active);
+                    b.classList.toggle('border-white/10', !active);
+                    b.querySelector('.check-icon').classList.toggle('hidden', !active);
+                });
+            });
+        });
+
+        document.getElementById('toggle-grid-overlay').addEventListener('change', (e) => {
+            state.showGrid = e.target.checked;
+            sphereUniforms.uShowGrid.value = state.showGrid;
+        });
+
+        document.getElementById('toggle-autorotate').addEventListener('change', (e) => {
+            state.autoRotate = e.target.checked;
+        });
+
+        document.getElementById('slider-rot-speed').addEventListener('input', (e) => {
+            state.rotSpeed = parseFloat(e.target.value);
+            document.getElementById('val-rot-speed').textContent = state.rotSpeed.toFixed(2);
+        });
+
+        document.getElementById('slider-uv-x').addEventListener('input', (e) => {
+            const deg = parseFloat(e.target.value);
+            state.uvOffsetX = deg / 360.0;
+            sphereUniforms.uUvOffset.value.x = state.uvOffsetX;
+            document.getElementById('val-uv-x').textContent = `${deg}°`;
+        });
+
+        document.getElementById('slider-uv-y').addEventListener('input', (e) => {
+            const pct = parseFloat(e.target.value);
+            state.uvOffsetY = pct / 100.0;
+            sphereUniforms.uUvOffset.value.y = state.uvOffsetY;
+            document.getElementById('val-uv-y').textContent = `${pct}%`;
+        });
+
+        // 極歪み補正コントロール
+        document.getElementById('slider-polar-fix').addEventListener('input', (e) => {
+            const pct = parseFloat(e.target.value);
+            state.polarFix = pct / 100.0;
+            sphereUniforms.uPolarFix.value = state.polarFix;
+            document.getElementById('val-polar-fix').textContent = `${pct}%`;
+        });
+
+        document.querySelectorAll('.polar-mode-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.polarMode = btn.dataset.polarMode === 'cos' ? 0 : 1;
+                sphereUniforms.uPolarMode.value = state.polarMode;
+                document.querySelectorAll('.polar-mode-btn').forEach(b => {
+                    const active = b === btn;
+                    b.classList.toggle('bg-sky-500/25', active);
+                    b.classList.toggle('text-sky-200', active);
+                    b.classList.toggle('border-sky-400/40', active);
+                    b.classList.toggle('bg-slate-800/70', !active);
+                    b.classList.toggle('text-slate-300', !active);
+                    b.classList.toggle('border-white/10', !active);
+                });
+            });
+        });
+
+        // ============================================================================
+        // 7.5 補正済み正距円筒(2:1)動画エクスポートエンジン (オフスクリーンWebGL + MediaRecorder)
+        // ============================================================================
+        let exportState = {
+            isRecording: false,
+            recorder: null,
+            chunks: [],
+            renderer: null,
+            scene: null,
+            camera: null,
+            material: null,
+            startTime: 0,
+            maxDurationSec: 10
+        };
+
+        function initOffscreenExporter(width, height) {
+            if (!exportState.renderer) {
+                exportState.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+                exportState.scene = new THREE.Scene();
+                exportState.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+                // 2D平面に極歪み補正済みの2:1正距円筒映像を描画するシェーダー
+                const exportFragShader = `
+                    uniform sampler2D uTexture;
+                    uniform float uContrast;
+                    uniform float uSaturation;
+                    uniform int uProjMode;
+                    uniform float uVideoAspect;
+                    uniform vec2 uUvOffset;
+                    uniform float uPolarFix;
+                    uniform int uPolarMode;
+                    varying vec2 vUv;
+
+                    vec3 adjustColor(vec3 color, float contrast, float saturation) {
+                        vec3 contrasted = clamp((color - 0.5) * contrast + 0.5, 0.0, 1.0);
+                        float luma = dot(contrasted, vec3(0.2126, 0.7152, 0.0722));
+                        return clamp(mix(vec3(luma), contrasted, saturation), 0.0, 1.0);
+                    }
+
+                    vec2 applyPolarCompensation(vec2 uv, float strength, int mode) {
+                        if (strength <= 0.001) return uv;
+                        float lat = (uv.y - 0.5) * 3.14159265;
+                        float cosLat = max(cos(lat), 0.14);
+                        float dx = uv.x - 0.5;
+                        if (mode == 0) {
+                            float scaleX = mix(1.0, cosLat, strength);
+                            return vec2(0.5 + dx * scaleX, uv.y);
+                        } else {
+                            float poleFactor = pow(abs(uv.y - 0.5) * 2.0, 1.6);
+                            float scaleX = mix(1.0, cosLat, strength * 0.85);
+                            float compX = 0.5 + dx * scaleX;
+                            float compY = mix(uv.y, 0.5 + sign(uv.y - 0.5) * pow(abs(uv.y - 0.5) * 2.0, 1.0 + 0.25 * strength * poleFactor) * 0.5, strength);
+                            return vec2(compX, compY);
+                        }
+                    }
+
+                    void main() {
+                        vec2 compUv = applyPolarCompensation(vUv, uPolarFix, uPolarMode);
+                        vec2 texUv = compUv + uUvOffset;
+                        texUv.x = fract(texUv.x);
+
+                        vec3 col = vec3(0.0);
+                        if (uProjMode == 0) {
+                            texUv.y = clamp(texUv.y, 0.001, 0.999);
+                            col = texture2D(uTexture, texUv).rgb;
+                        } else if (uProjMode == 1) {
+                            float centeredX = fract(compUv.x + uUvOffset.x + 0.5) - 0.5;
+                            float centeredY = (compUv.y + uUvOffset.y) - 0.5;
+                            float spanX = 0.48;
+                            float spanY = min(spanX * (2.0 / max(uVideoAspect, 0.2)), 0.85);
+                            vec2 mappedUv = vec2(centeredX / spanX + 0.5, centeredY / spanY + 0.5);
+                            if (mappedUv.x >= 0.0 && mappedUv.x <= 1.0 && mappedUv.y >= 0.0 && mappedUv.y <= 1.0) {
+                                col = texture2D(uTexture, mappedUv).rgb;
+                            }
+                        } else {
+                            texUv.x = fract(texUv.x * 2.0);
+                            texUv.y = clamp(texUv.y, 0.001, 0.999);
+                            col = texture2D(uTexture, texUv).rgb;
+                        }
+
+                        col = adjustColor(col, uContrast, uSaturation);
+                        gl_FragColor = vec4(col, 1.0);
+                    }
+                `;
+
+                exportState.material = new THREE.ShaderMaterial({
+                    uniforms: {
+                        uTexture: { value: sphereUniforms.uTexture.value },
+                        uContrast: { value: state.contrast },
+                        uSaturation: { value: state.saturation },
+                        uProjMode: { value: state.projMode },
+                        uVideoAspect: { value: state.videoAspect },
+                        uUvOffset: { value: sphereUniforms.uUvOffset.value.clone() },
+                        uPolarFix: { value: state.polarFix },
+                        uPolarMode: { value: state.polarMode }
+                    },
+                    vertexShader: `
+                        varying vec2 vUv;
+                        void main() {
+                            vUv = uv;
+                            gl_Position = vec4(position, 1.0);
+                        }
+                    `,
+                    fragmentShader: exportFragShader
+                });
+
+                const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), exportState.material);
+                exportState.scene.add(quad);
+            }
+
+            exportState.renderer.setSize(width, height);
+        }
+
+        function startOrStopVideoExport() {
+            const btn = document.getElementById('btn-export-video');
+            const textEl = document.getElementById('text-export-video');
+            const progressBox = document.getElementById('export-progress-box');
+
+            if (exportState.isRecording) {
+                // 手動停止してダウンロードへ進む
+                if (exportState.recorder && exportState.recorder.state !== 'inactive') {
+                    exportState.recorder.stop();
+                }
+                return;
+            }
+
+            const resVal = document.getElementById('select-export-res').value;
+            const [w, h] = resVal.split('x').map(Number);
+
+            try {
+                initOffscreenExporter(w, h);
+            } catch (err) {
+                showToast('エクスポーターの初期化に失敗しました', 'error');
+                return;
+            }
+
+            const canvasStream = exportState.renderer.domElement.captureStream(30);
+            const mimeTypes = [
+                'video/webm;codecs=vp9',
+                'video/webm;codecs=vp8',
+                'video/webm'
+            ];
+            const selectedMime = mimeTypes.find(m => MediaRecorder.isTypeSupported(m)) || '';
+
+            if (!selectedMime) {
+                showToast('お使いのブラウザは動画録画エクスポートに対応していません', 'error');
+                return;
+            }
+
+            exportState.chunks = [];
+            exportState.recorder = new MediaRecorder(canvasStream, {
+                mimeType: selectedMime,
+                videoBitsPerSecond: w >= 3840 ? 18000000 : (w >= 2048 ? 10000000 : 5000000)
+            });
+
+            exportState.recorder.ondataavailable = (e) => {
+                if (e.data && e.data.size > 0) {
+                    exportState.chunks.push(e.data);
+                }
+            };
+
+            exportState.recorder.onstop = () => {
+                exportState.isRecording = false;
+                btn.classList.remove('from-rose-600', 'to-orange-600', 'hover:from-rose-500', 'hover:to-orange-500');
+                btn.classList.add('from-sky-500', 'to-indigo-500', 'hover:from-sky-400', 'hover:to-indigo-400');
+                textEl.textContent = '補正済み動画を書き出し (WebM)';
+                progressBox.classList.add('hidden');
+
+                const blob = new Blob(exportState.chunks, { type: selectedMime });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `sphere-corrected-${w}x${h}-${Date.now()}.webm`;
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(url), 10000);
+                showToast(`極歪み補正済みの2:1動画 (${w}×${h}) を出力しました！`);
+            };
+
+            // 動画ソースの場合は先頭から1周分を録画（最大30秒、プリセットの場合は10秒）
+            if (state.sourceType === 'video' && isFinite(videoEl.duration) && videoEl.duration > 0) {
+                videoEl.currentTime = 0;
+                if (!state.isPlaying) {
+                    videoEl.play();
+                    state.isPlaying = true;
+                    updatePlayPauseUI();
+                }
+                exportState.maxDurationSec = Math.min(videoEl.duration, 30);
+            } else {
+                if (!state.isPlaying) {
+                    state.isPlaying = true;
+                    updatePlayPauseUI();
+                }
+                exportState.maxDurationSec = 10;
+            }
+
+            exportState.isRecording = true;
+            exportState.startTime = performance.now();
+            exportState.recorder.start(100);
+
+            btn.classList.remove('from-sky-500', 'to-indigo-500', 'hover:from-sky-400', 'hover:to-indigo-400');
+            btn.classList.add('from-rose-600', 'to-orange-600', 'hover:from-rose-500', 'hover:to-orange-500');
+            textEl.textContent = '書き出し停止して保存';
+            progressBox.classList.remove('hidden');
+            showToast(`補正済み動画の書き出しを開始しました（最大 ${Math.round(exportState.maxDurationSec)} 秒）`);
+        }
+
+        document.getElementById('btn-export-video').addEventListener('click', startOrStopVideoExport);
+
+        // ============================================================================
+        // 7.6 補正後2:1映像のリアルタイムPiPプレビュー制御
+        // ============================================================================
+        const pip2DContainer = document.getElementById('preview-2d-pip');
+        const preview2DCanvas = document.getElementById('preview-2d-canvas');
+        const preview2DCtx = preview2DCanvas.getContext('2d');
+        let is2DExpanded = false;
+
+        function toggle2DPreview(forceState) {
+            state.show2DPreview = typeof forceState === 'boolean' ? forceState : !state.show2DPreview;
+            pip2DContainer.classList.toggle('hidden', !state.show2DPreview);
+
+            const headerBtn = document.getElementById('btn-toggle-2d-preview');
+            headerBtn.classList.toggle('bg-sky-500/25', state.show2DPreview);
+            headerBtn.classList.toggle('text-sky-300', state.show2DPreview);
+            headerBtn.classList.toggle('border-sky-400/40', state.show2DPreview);
+
+            const panelText = document.getElementById('text-panel-2d-preview');
+            if (panelText) {
+                panelText.textContent = state.show2DPreview ? '補正後の2D展開映像を隠す' : '補正後の2D展開映像を表示する';
+            }
+
+            if (state.show2DPreview && !exportState.isRecording) {
+                initOffscreenExporter(640, 320);
+            }
+        }
+
+        document.getElementById('btn-toggle-2d-preview').addEventListener('click', () => toggle2DPreview());
+        document.getElementById('btn-panel-2d-preview').addEventListener('click', () => toggle2DPreview());
+        document.getElementById('btn-close-2d').addEventListener('click', () => toggle2DPreview(false));
+
+        document.getElementById('btn-expand-2d').addEventListener('click', () => {
+            is2DExpanded = !is2DExpanded;
+            pip2DContainer.classList.toggle('w-72', !is2DExpanded);
+            pip2DContainer.classList.toggle('sm:w-80', !is2DExpanded);
+            pip2DContainer.classList.toggle('md:w-96', !is2DExpanded);
+            pip2DContainer.classList.toggle('w-[calc(100vw-1.5rem)]', is2DExpanded);
+            pip2DContainer.classList.toggle('sm:w-[560px]', is2DExpanded);
+        });
+
+        // 環境シーン切替
+        document.querySelectorAll('.env-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.envMode = btn.dataset.env;
+                document.querySelectorAll('.env-btn').forEach(b => {
+                    const active = b === btn;
+                    b.classList.toggle('bg-sky-500/20', active);
+                    b.classList.toggle('text-sky-300', active);
+                    b.classList.toggle('border-sky-400/40', active);
+                    b.classList.toggle('bg-slate-800/70', !active);
+                    b.classList.toggle('text-slate-300', !active);
+                    b.classList.toggle('border-white/10', !active);
+                });
+
+                if (state.envMode === 'studio') {
+                    scene.background.setHex(0x04060a);
+                    scene.fog.color.setHex(0x04060a);
+                    gridHelper.visible = false;
+                    skylineGroup.visible = false;
+                    ambientLight.intensity = 0.8;
+                } else if (state.envMode === 'plaza') {
+                    scene.background.setHex(0x091326);
+                    scene.fog.color.setHex(0x091326);
+                    gridHelper.visible = false;
+                    skylineGroup.visible = true;
+                    ambientLight.intensity = 1.4;
+                } else if (state.envMode === 'grid') {
+                    scene.background.setHex(0x030712);
+                    scene.fog.color.setHex(0x030712);
+                    gridHelper.visible = true;
+                    skylineGroup.visible = false;
+                    ambientLight.intensity = 1.0;
+                }
+            });
+        });
+
+        // プレイヤーコントロール（再生/一時停止/シーク/音量/ミュート）
+        function updatePlayPauseUI() {
+            const icon = document.getElementById('icon-play-pause');
+            icon.setAttribute('data-lucide', state.isPlaying ? 'pause' : 'play');
+            lucide.createIcons();
+        }
+
+        document.getElementById('btn-play-pause').addEventListener('click', () => {
+            state.isPlaying = !state.isPlaying;
+            if (state.sourceType === 'video') {
+                if (state.isPlaying) videoEl.play();
+                else videoEl.pause();
+            }
+            updatePlayPauseUI();
+        });
+
+        document.getElementById('btn-loop').addEventListener('click', (e) => {
+            state.isLoop = !state.isLoop;
+            videoEl.loop = state.isLoop;
+            const btn = e.currentTarget;
+            btn.classList.toggle('bg-sky-500/20', state.isLoop);
+            btn.classList.toggle('text-sky-300', state.isLoop);
+            btn.classList.toggle('border-sky-400/30', state.isLoop);
+            btn.classList.toggle('bg-white/5', !state.isLoop);
+            btn.classList.toggle('text-slate-400', !state.isLoop);
+        });
+
+        const seekBar = document.getElementById('seek-bar');
+        seekBar.addEventListener('input', (e) => {
+            if (state.sourceType === 'video' && videoEl.duration) {
+                const pct = parseFloat(e.target.value) / 100;
+                videoEl.currentTime = pct * videoEl.duration;
+            }
+        });
+
+        document.getElementById('btn-mute').addEventListener('click', () => {
+            state.isMuted = !state.isMuted;
+            videoEl.muted = state.isMuted;
+            const icon = document.getElementById('icon-volume');
+            icon.setAttribute('data-lucide', state.isMuted ? 'volume-x' : 'volume-2');
+            lucide.createIcons();
+        });
+
+        document.getElementById('slider-volume').addEventListener('input', (e) => {
+            state.volume = parseFloat(e.target.value);
+            videoEl.volume = state.volume;
+            if (state.volume > 0 && state.isMuted) {
+                state.isMuted = false;
+                videoEl.muted = false;
+                document.getElementById('icon-volume').setAttribute('data-lucide', 'volume-2');
+                lucide.createIcons();
+            }
+        });
+
+        // カメラリセット & スクリーンショット保存
+        document.getElementById('btn-reset-camera').addEventListener('click', () => {
+            camera.position.set(0, 1.5, 13.5);
+            controls.target.set(0, 0, 0);
+            controls.update();
+            showToast('カメラ視点を初期位置にリセットしました');
+        });
+
+        document.getElementById('btn-screenshot').addEventListener('click', () => {
+            composer.render();
+            try {
+                const dataUrl = renderer.domElement.toDataURL('image/png');
+                const link = document.createElement('a');
+                link.download = `sphere-led-sim-${Date.now()}.png`;
+                link.href = dataUrl;
+                link.click();
+                showToast('現在の3Dシミュレーション画像をPNGで保存しました');
+            } catch (err) {
+                showToast('スクリーンショットの保存に失敗しました', 'error');
+            }
+        });
+
+        // 時間フォーマット補助
+        function formatTime(sec) {
+            if (!isFinite(sec) || isNaN(sec)) return '00:00';
+            const m = Math.floor(sec / 60).toString().padStart(2, '0');
+            const s = Math.floor(sec % 60).toString().padStart(2, '0');
+            return `${m}:${s}`;
+        }
+
+        // ============================================================================
+        // 8. リサイズ対応 & メインアニメーションループ
+        // ============================================================================
+        window.addEventListener('resize', () => {
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+            camera.aspect = w / h;
+            camera.updateProjectionMatrix();
+            renderer.setSize(w, h);
+            composer.setSize(w, h);
+        });
+
+        const clock = new THREE.Clock();
+        let virtualTime = 0;
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const delta = clock.getDelta();
+            if (state.isPlaying) {
+                virtualTime += delta * state.playbackRate;
+            }
+
+            // プリセット映像の更新
+            if (state.sourceType === 'preset' && state.isPlaying) {
+                renderPresetAnimation(virtualTime);
+                document.getElementById('time-current').textContent = formatTime(virtualTime);
+            } else if (state.sourceType === 'video' && videoEl.duration) {
+                const pct = (videoEl.currentTime / videoEl.duration) * 100;
+                seekBar.value = pct;
+                document.getElementById('time-current').textContent = formatTime(videoEl.currentTime);
+                document.getElementById('time-duration').textContent = formatTime(videoEl.duration);
+            }
+
+            // 球体の自動回転
+            if (state.autoRotate) {
+                sphereMesh.rotation.y += state.rotSpeed * delta;
+            }
+
+            sphereUniforms.uTime.value = virtualTime;
+            controls.update();
+            composer.render();
+
+            // 補正済み動画の書き出し中、または2Dリアルタイムプレビュー表示中ならオフスクリーンシェーダーを描画
+            if ((exportState.isRecording || state.show2DPreview) && exportState.renderer) {
+                const u = exportState.material.uniforms;
+                u.uTexture.value = sphereUniforms.uTexture.value;
+                u.uContrast.value = state.contrast;
+                u.uSaturation.value = state.saturation;
+                u.uProjMode.value = state.projMode;
+                u.uVideoAspect.value = state.videoAspect;
+                u.uUvOffset.value.copy(sphereUniforms.uUvOffset.value);
+                u.uPolarFix.value = state.polarFix;
+                u.uPolarMode.value = state.polarMode;
+
+                exportState.renderer.render(exportState.scene, exportState.camera);
+
+                if (state.show2DPreview) {
+                    preview2DCtx.drawImage(
+                        exportState.renderer.domElement,
+                        0, 0,
+                        preview2DCanvas.width, preview2DCanvas.height
+                    );
+                }
+
+                if (exportState.isRecording) {
+                    const elapsedSec = (performance.now() - exportState.startTime) / 1000;
+                    const pct = Math.min((elapsedSec / exportState.maxDurationSec) * 100, 100);
+                    document.getElementById('export-progress-bar').style.width = `${pct}%`;
+                    document.getElementById('export-timer').textContent = `${formatTime(elapsedSec)} / ${formatTime(exportState.maxDurationSec)}`;
+
+                    if (elapsedSec >= exportState.maxDurationSec) {
+                        startOrStopVideoExport();
+                    }
+                }
+            }
+        }
+
+        // 初期化完了後にアイコン描画とループ開始
+        window.onload = function () {
+            lucide.createIcons();
+            renderPresetAnimation(0);
+            animate();
+        };
+    </script>
+</body>
+</html>
