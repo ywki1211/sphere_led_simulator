@@ -376,6 +376,13 @@
                             </div>
                             <i data-lucide="check" class="w-4 h-4 check-icon"></i>
                         </button>
+                        <button data-proj="3" class="proj-btn w-full py-2 px-3 rounded-lg bg-slate-800/70 text-slate-300 border border-white/10 text-left flex items-center justify-between transition">
+                            <div>
+                                <div class="font-semibold">単体表示 (1枚のみ・リピートなし)</div>
+                                <div class="text-[10px] opacity-70">連続で並べず1枚だけ配置（余白は黒）</div>
+                            </div>
+                            <i data-lucide="check" class="w-4 h-4 check-icon hidden"></i>
+                        </button>
                         <button data-proj="1" class="proj-btn w-full py-2 px-3 rounded-lg bg-slate-800/70 text-slate-300 border border-white/10 text-left flex items-center justify-between transition">
                             <div>
                                 <div class="font-semibold">正面ラップ (アスペクト比維持・黒余白)</div>
@@ -423,6 +430,12 @@
                     </div>
 
                     <div class="pt-2 border-t border-white/10 space-y-2">
+                        <div class="flex items-center justify-between">
+                            <span class="text-slate-300">映像サイズ (拡大・縮小)</span>
+                            <span id="val-uv-scale" class="font-mono text-sky-300">100%</span>
+                        </div>
+                        <input id="slider-uv-scale" type="range" min="25" max="250" step="5" value="100" class="w-full">
+
                         <div class="flex items-center justify-between">
                             <span class="text-slate-300">水平オフセット (方位角調整)</span>
                             <span id="val-uv-x" class="font-mono text-sky-300">0°</span>
@@ -564,6 +577,7 @@
             showGrid: false,      // 極歪みグリッド表示
             autoRotate: true,     // 球体自動回転
             rotSpeed: 0.25,       // 回転速度
+            uvScale: 1.0,         // 映像サイズ倍率 (0.25 ~ 2.5)
             uvOffsetX: 0.0,       // 水平オフセット (-0.5 ~ 0.5)
             uvOffsetY: 0.0,       // 垂直オフセット (-0.5 ~ 0.5)
             polarFix: 0.85,       // 極歪み補正強度 (0.0 ~ 1.0)
@@ -657,6 +671,7 @@
             uniform float uSaturation;   // 彩度
             uniform int uProjMode;       // 0: 360全周, 1: 正面ラップ, 2: 水平2倍リピート
             uniform float uVideoAspect;  // 動画アスペクト比
+            uniform float uUvScale;      // 映像サイズ倍率
             uniform vec2 uUvOffset;      // UVオフセット
             uniform float uPolarFix;     // 極歪み補正強度 (0.0 ~ 1.0)
             uniform int uPolarMode;      // 0: cos逆補正, 1: 極ピンチ緩和ブレンド
@@ -707,11 +722,16 @@
             vec3 sampleCorrectedSource(vec2 baseUv) {
                 // まずベースUV（オフセット適用前）に対して極歪み補正を計算
                 vec2 compUv = applyPolarCompensation(baseUv, uPolarFix, uPolarMode);
-                vec2 texUv = compUv + uUvOffset;
-                texUv.x = fract(texUv.x);
+                float invScale = 1.0 / max(uUvScale, 0.05);
 
                 if (uProjMode == 0) {
-                    // 360°全周マッピング
+                    // 360°全周マッピング (中心基準でスケール適用)
+                    vec2 centered = (compUv - 0.5) * invScale;
+                    vec2 texUv = centered + 0.5 + uUvOffset;
+                    if (texUv.y < 0.0 || texUv.y > 1.0) {
+                        return vec3(0.012, 0.015, 0.022);
+                    }
+                    texUv.x = fract(texUv.x);
                     texUv.y = clamp(texUv.y, 0.001, 0.999);
                     return texture2D(uTexture, texUv).rgb;
                 } else if (uProjMode == 1) {
@@ -719,9 +739,8 @@
                     float centeredX = fract(compUv.x + uUvOffset.x + 0.5) - 0.5;
                     float centeredY = (compUv.y + uUvOffset.y) - 0.5;
 
-                    float spanX = 0.48; // 正面約170度分
+                    float spanX = 0.48 * uUvScale; // スケールに応じて表示領域を拡大・縮小
                     float spanY = spanX * (2.0 / max(uVideoAspect, 0.2));
-                    spanY = min(spanY, 0.85);
 
                     vec2 mappedUv = vec2(centeredX / spanX + 0.5, centeredY / spanY + 0.5);
                     if (mappedUv.x < 0.0 || mappedUv.x > 1.0 || mappedUv.y < 0.0 || mappedUv.y > 1.0) {
@@ -729,10 +748,24 @@
                     } else {
                         return texture2D(uTexture, mappedUv).rgb;
                     }
-                } else {
+                } else if (uProjMode == 2) {
                     // 水平2面リピート
+                    vec2 centered = (compUv - 0.5) * invScale;
+                    vec2 texUv = centered + 0.5 + uUvOffset;
+                    if (texUv.y < 0.0 || texUv.y > 1.0) {
+                        return vec3(0.012, 0.015, 0.022);
+                    }
                     texUv.x = fract(texUv.x * 2.0);
                     texUv.y = clamp(texUv.y, 0.001, 0.999);
+                    return texture2D(uTexture, texUv).rgb;
+                } else {
+                    // 単体表示 (1枚のみ・連続リピートなし・黒余白)
+                    float wrappedX = fract(compUv.x - uUvOffset.x + 0.5) - 0.5;
+                    float centeredY = (compUv.y - uUvOffset.y) - 0.5;
+                    vec2 texUv = vec2(wrappedX * invScale + 0.5, centeredY * invScale + 0.5);
+                    if (texUv.x < 0.0 || texUv.x > 1.0 || texUv.y < 0.0 || texUv.y > 1.0) {
+                        return vec3(0.012, 0.015, 0.022);
+                    }
                     return texture2D(uTexture, texUv).rgb;
                 }
             }
@@ -778,6 +811,7 @@
             uSaturation: { value: state.saturation },
             uProjMode: { value: state.projMode },
             uVideoAspect: { value: state.videoAspect },
+            uUvScale: { value: state.uvScale },
             uUvOffset: { value: new THREE.Vector2(0, 0) },
             uPolarFix: { value: state.polarFix },
             uPolarMode: { value: state.polarMode },
@@ -1251,7 +1285,7 @@
         });
 
         // 投影・環境コントロール
-        const projModeLabels = ['360° 全周球面', '正面ラップ (黒余白)', '水平2面リピート'];
+        const projModeLabels = ['360° 全周球面', '正面ラップ (黒余白)', '水平2面リピート', '単体表示 (リピートなし)'];
         document.querySelectorAll('.proj-btn').forEach(btn => {
             btn.addEventListener('click', () => {
                 state.projMode = parseInt(btn.dataset.proj, 10);
@@ -1282,6 +1316,13 @@
         document.getElementById('slider-rot-speed').addEventListener('input', (e) => {
             state.rotSpeed = parseFloat(e.target.value);
             document.getElementById('val-rot-speed').textContent = state.rotSpeed.toFixed(2);
+        });
+
+        document.getElementById('slider-uv-scale').addEventListener('input', (e) => {
+            const pct = parseFloat(e.target.value);
+            state.uvScale = pct / 100.0;
+            sphereUniforms.uUvScale.value = state.uvScale;
+            document.getElementById('val-uv-scale').textContent = `${pct}%`;
         });
 
         document.getElementById('slider-uv-x').addEventListener('input', (e) => {
@@ -1350,6 +1391,7 @@
                     uniform float uSaturation;
                     uniform int uProjMode;
                     uniform float uVideoAspect;
+                    uniform float uUvScale;
                     uniform vec2 uUvOffset;
                     uniform float uPolarFix;
                     uniform int uPolarMode;
@@ -1380,26 +1422,34 @@
 
                     void main() {
                         vec2 compUv = applyPolarCompensation(vUv, uPolarFix, uPolarMode);
-                        vec2 texUv = compUv + uUvOffset;
-                        texUv.x = fract(texUv.x);
+                        float invScale = 1.0 / max(uUvScale, 0.05);
 
                         vec3 col = vec3(0.0);
                         if (uProjMode == 0) {
-                            texUv.y = clamp(texUv.y, 0.001, 0.999);
-                            col = texture2D(uTexture, texUv).rgb;
+                            vec2 centered = (compUv - 0.5) * invScale;
+                            vec2 texUv = centered + 0.5 + uUvOffset;
+                            if (texUv.y >= 0.0 && texUv.y <= 1.0) {
+                                texUv.x = fract(texUv.x);
+                                texUv.y = clamp(texUv.y, 0.001, 0.999);
+                                col = texture2D(uTexture, texUv).rgb;
+                            }
                         } else if (uProjMode == 1) {
-                            float centeredX = fract(compUv.x + uUvOffset.x + 0.5) - 0.5;
-                            float centeredY = (compUv.y + uUvOffset.y) - 0.5;
-                            float spanX = 0.48;
-                            float spanY = min(spanX * (2.0 / max(uVideoAspect, 0.2)), 0.85);
-                            vec2 mappedUv = vec2(centeredX / spanX + 0.5, centeredY / spanY + 0.5);
-                            if (mappedUv.x >= 0.0 && mappedUv.x <= 1.0 && mappedUv.y >= 0.0 && mappedUv.y <= 1.0) {
-                                col = texture2D(uTexture, mappedUv).rgb;
+                        } else if (uProjMode == 2) {
+                            vec2 centered = (compUv - 0.5) * invScale;
+                            vec2 texUv = centered + 0.5 + uUvOffset;
+                            if (texUv.y >= 0.0 && texUv.y <= 1.0) {
+                                texUv.x = fract(texUv.x * 2.0);
+                                texUv.y = clamp(texUv.y, 0.001, 0.999);
+                                col = texture2D(uTexture, texUv).rgb;
                             }
                         } else {
-                            texUv.x = fract(texUv.x * 2.0);
-                            texUv.y = clamp(texUv.y, 0.001, 0.999);
-                            col = texture2D(uTexture, texUv).rgb;
+                            // 単体表示 (1枚のみ・連続リピートなし)
+                            float wrappedX = fract(compUv.x - uUvOffset.x + 0.5) - 0.5;
+                            float centeredY = (compUv.y - uUvOffset.y) - 0.5;
+                            vec2 texUv = vec2(wrappedX * invScale + 0.5, centeredY * invScale + 0.5);
+                            if (texUv.x >= 0.0 && texUv.x <= 1.0 && texUv.y >= 0.0 && texUv.y <= 1.0) {
+                                col = texture2D(uTexture, texUv).rgb;
+                            }
                         }
 
                         col = adjustColor(col, uContrast, uSaturation);
@@ -1414,6 +1464,7 @@
                         uSaturation: { value: state.saturation },
                         uProjMode: { value: state.projMode },
                         uVideoAspect: { value: state.videoAspect },
+                        uUvScale: { value: state.uvScale },
                         uUvOffset: { value: sphereUniforms.uUvOffset.value.clone() },
                         uPolarFix: { value: state.polarFix },
                         uPolarMode: { value: state.polarMode }
@@ -1741,6 +1792,7 @@
                 u.uSaturation.value = state.saturation;
                 u.uProjMode.value = state.projMode;
                 u.uVideoAspect.value = state.videoAspect;
+                u.uUvScale.value = state.uvScale;
                 u.uUvOffset.value.copy(sphereUniforms.uUvOffset.value);
                 u.uPolarFix.value = state.polarFix;
                 u.uPolarMode.value = state.polarMode;
