@@ -480,11 +480,18 @@
 
                     <div class="pt-2 border-t border-white/10 space-y-2">
                         <div class="flex items-center justify-between text-[11px]">
-                            <span class="text-slate-300">出力解像度 (2:1 正距円筒)</span>
+                            <span class="text-slate-300">出力解像度 (2:1 / 16:9)</span>
                             <select id="select-export-res" class="bg-slate-900 border border-white/15 rounded-lg px-2 py-1 text-sky-300 font-mono text-[11px] outline-none">
-                                <option value="1280x640">1280 × 640 (軽量)</option>
-                                <option value="2048x1024" selected>2048 × 1024 (標準HD)</option>
-                                <option value="3840x1920">3840 × 1920 (4K)</option>
+                                <optgroup label="2:1 正距円筒 (全周用)">
+                                    <option value="1280x640">1280 × 640 (2:1 軽量)</option>
+                                    <option value="2048x1024" selected>2048 × 1024 (2:1 標準)</option>
+                                    <option value="3840x1920">3840 × 1920 (2:1 4K)</option>
+                                </optgroup>
+                                <optgroup label="16:9 ワイド画面">
+                                    <option value="1280x720">1280 × 720 (16:9 HD)</option>
+                                    <option value="1920x1080">1920 × 1080 (16:9 FHD)</option>
+                                    <option value="3840x2160">3840 × 2160 (16:9 4K)</option>
+                                </optgroup>
                             </select>
                         </div>
 
@@ -1434,6 +1441,14 @@
                                 col = texture2D(uTexture, texUv).rgb;
                             }
                         } else if (uProjMode == 1) {
+                            float centeredX = fract(compUv.x + uUvOffset.x + 0.5) - 0.5;
+                            float centeredY = (compUv.y + uUvOffset.y) - 0.5;
+                            float spanX = 0.48 * uUvScale;
+                            float spanY = spanX * (2.0 / max(uVideoAspect, 0.2));
+                            vec2 mappedUv = vec2(centeredX / spanX + 0.5, centeredY / spanY + 0.5);
+                            if (mappedUv.x >= 0.0 && mappedUv.x <= 1.0 && mappedUv.y >= 0.0 && mappedUv.y <= 1.0) {
+                                col = texture2D(uTexture, mappedUv).rgb;
+                            }
                         } else if (uProjMode == 2) {
                             vec2 centered = (compUv - 0.5) * invScale;
                             vec2 texUv = centered + 0.5 + uUvOffset;
@@ -1545,10 +1560,11 @@
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
-                a.download = `sphere-corrected-${w}x${h}-${Date.now()}.webm`;
+                const aspectTag = Math.abs(w / h - 16 / 9) < 0.05 ? '16x9' : '2x1';
+                a.download = `sphere-corrected-${aspectTag}-${w}x${h}-${Date.now()}.webm`;
                 a.click();
                 setTimeout(() => URL.revokeObjectURL(url), 10000);
-                showToast(`極歪み補正済みの2:1動画 (${w}×${h}) を出力しました！`);
+                showToast(`極歪み補正済みの${aspectTag === '16x9' ? '16:9' : '2:1'}動画 (${w}×${h}) を出力しました！`);
             };
 
             // 動画ソースの場合は先頭から1周分を録画（最大30秒、プリセットの場合は10秒）
@@ -1581,6 +1597,32 @@
 
         document.getElementById('btn-export-video').addEventListener('click', startOrStopVideoExport);
 
+        // 出力解像度選択時に2Dプレビューのアスペクト比・サイズも連動更新
+        document.getElementById('select-export-res').addEventListener('change', (e) => {
+            const [w, h] = e.target.value.split('x').map(Number);
+            const is16x9 = Math.abs(w / h - 16 / 9) < 0.05;
+            const wrapper = preview2DCanvas.parentElement;
+            const badge = wrapper.querySelector('div');
+
+            if (is16x9) {
+                wrapper.classList.remove('aspect-[2/1]');
+                wrapper.classList.add('aspect-video');
+                preview2DCanvas.width = 640;
+                preview2DCanvas.height = 360;
+                if (badge) badge.textContent = '出力イメージ (16:9)';
+            } else {
+                wrapper.classList.remove('aspect-video');
+                wrapper.classList.add('aspect-[2/1]');
+                preview2DCanvas.width = 640;
+                preview2DCanvas.height = 320;
+                if (badge) badge.textContent = '出力イメージ (2:1)';
+            }
+
+            if (state.show2DPreview && !exportState.isRecording) {
+                initOffscreenExporter(preview2DCanvas.width, preview2DCanvas.height);
+            }
+        });
+
         // ============================================================================
         // 7.6 補正後2:1映像のリアルタイムPiPプレビュー制御
         // ============================================================================
@@ -1604,7 +1646,7 @@
             }
 
             if (state.show2DPreview && !exportState.isRecording) {
-                initOffscreenExporter(640, 320);
+                initOffscreenExporter(preview2DCanvas.width, preview2DCanvas.height);
             }
         }
 
